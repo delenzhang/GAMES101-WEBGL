@@ -1,0 +1,3 @@
+/Users/delen/Documents/workpro/game/games101/tasks/build/CMakeFiles/task1.dir
+/Users/delen/Documents/workpro/game/games101/tasks/build/CMakeFiles/edit_cache.dir
+/Users/delen/Documents/workpro/game/games101/tasks/build/CMakeFiles/rebuild_cache.dir

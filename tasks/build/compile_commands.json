@@ -1,0 +1,7 @@
+[
+{
+  "directory": "/Users/delen/Documents/workpro/game/games101/tasks/build",
+  "command": "/USR/BIN/c++  -isystem /opt/homebrew/include/eigen3 -isystem /opt/homebrew/Cellar/opencv/4.12.0_19/include/opencv4  -arch arm64 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk -std=gnu++17 -o CMakeFiles/task1.dir/task_1.cpp.o -c /Users/delen/Documents/workpro/game/games101/tasks/task_1.cpp",
+  "file": "/Users/delen/Documents/workpro/game/games101/tasks/task_1.cpp"
+}
+]

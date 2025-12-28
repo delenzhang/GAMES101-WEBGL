@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebGL Natural Lightning Sequence - Detailed</title>
+    <style>
+        /* 页面样式：全屏、黑色背景、无滚动条 */
+        body { margin: 0; overflow: hidden; background-color: #050505; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        #instruction {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.5);
+            font-family: sans-serif;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="instruction">自然闪电序列：等待触发...</div>
+    <canvas id="glCanvas"></canvas>
+
+    <!-- 顶点着色器 (Vertex Shader) -->
+    <script id="vertexShader" type="x-shader/x-vertex">
+        // attribute: 顶点属性，由 JS 中的 Buffer 传入
+        attribute vec2 position;
+        void main() {
+            // 将 2D 顶点坐标转换为 4D 齐次坐标
+            // gl_Position 是 WebGL 强制要求的输出变量
+            gl_Position = vec4(position, 0.0, 1.0);
+        }
+    </script>
+
+    <!-- 片元着色器 (Fragment Shader) -->
+    <script id="fragmentShader" type="x-shader/x-fragment">
+        precision mediump float; // 设置浮点数精度
+
+        // Uniforms: 由 JS 每一帧更新并传入的全局变量
+        uniform vec2 u_resolution;     // 画布分辨率 (宽, 高)
+        uniform float u_time;          // 运行总时间 (秒)
+        uniform float u_bolt_growth;   // 生长裁剪线 (从 1.0 到 -1.0)
+        uniform float u_fade_top;      // 消失裁剪线 (从 1.0 到 -1.0)
+        uniform float u_fade_intensity;// 整体亮度 (1.0 到 0.0)
+        uniform float u_seed;          // 随机种子，确保每次闪电形状不同
+
+        // 基础随机函数：利用 sin 震荡取小数位生成伪随机数
+        float hash(float n) {
+            return fract(sin(n) * 43758.5453);
+        }
+
+        // 1D 梯度噪声：产生平滑的随机波动
+        float noise(float x) {
+            float i = floor(x);
+            float f = fract(x);
+            // 平滑插值公式 (Hermite Curve)
+            float u = f * f * (3.0 - 2.0 * f);
+            return mix(hash(i), hash(i + 1.0), u);
+        }
+
+        // FBM (分形布朗运动)：叠加 6 层噪声，模拟自然界的复杂分形（蜿蜒曲折）
+        float fbm(float x) {
+            float v = 0.0;
+            float a = 0.5;
+            float shift = float(100);
+            for (int i = 0; i < 6; ++i) {
+                v += a * noise(x);
+                x = x * 2.0 + shift;
+                a *= 0.5;
+            }
+            return v;
+        }
+
+        // 根据 y 坐标和种子计算闪电在 x 轴上的偏移位置
+        float getBoltPos(float y, float seed) {
+            // y * 4.0 控制波折的密度
+            return (fbm(y * 4.0 + seed * 10.0) - 0.5) * 1.5;
+        }
+
+        // 绘制单段闪电的核心函数
+        float drawSegment(vec2 uv, float startY, float endY, float baseX, float offsetSeed, float baseWidth, float growthLimit, float fadeLimit) {
+            // 1. 垂直物理范围检查
+            if (uv.y > startY || uv.y < endY) return 0.0;
+            
+            // 2. 出现逻辑：从上往下长 (如果像素 y 低于 growthLimit，则尚未长到该处)
+            if (uv.y < growthLimit) return 0.0;
+            
+            // 3. 消失逻辑：上面先消失 (如果像素 y 高于 fadeLimit，则该处已经熄灭)
+            if (uv.y > fadeLimit) return 0.0;
+
+            // 4. 计算当前 y 对应的闪电中心 x 坐标
+            float noiseX = getBoltPos(uv.y, offsetSeed);
+            // 随着向下延伸，摆动幅度适当增加
+            float spread = (startY - uv.y) * 0.5;
+            float targetX = baseX + noiseX * spread;
+
+            // 5. 计算当前像素到闪电中心的水平距离
+            float dist = abs(uv.x - targetX);
+            
+            // 6. 宽度逻辑：实现“上粗下细”
+            // 将 y 从 [1, -1] 映射到 [1, 0.2] 的宽度缩放系数
+            float widthScale = mix(0.2, 1.0, (uv.y + 1.0) / 2.0);
+            float currentWidth = baseWidth * widthScale;
+
+            // 7. 返回基于距离的亮度强度 (1/d 形式产生辉光)
+            return currentWidth / (dist + 0.0001);
+        }
+
+        void main() {
+            // 坐标归一化
+            vec2 uv = gl_FragCoord.xy / u_resolution.xy;
+            uv = uv * 2.0 - 1.0; // 映射到 [-1, 1]
+            uv.x *= u_resolution.x / u_resolution.y; // 修正比例
+
+            float intensity = 0.0;
+            float mainSeed = u_seed;
+            // 随机起始 X 位置
+            float mainBaseX = (noise(mainSeed) - 0.5) * 0.8;
+            
+            // --- 绘制主干 ---
+            // 宽度 0.006，受 growthLimit 和 fadeLimit 共同控制
+            intensity += drawSegment(uv, 1.0, -1.0, mainBaseX, mainSeed, 0.006, u_bolt_growth, u_fade_top);
+
+            // --- 绘制尾部分叉 ---
+            float splitY = -0.6; // 分叉点高度
+            // 只有主干长过了分叉点，且分叉点还没熄灭时才绘制
+            if (u_bolt_growth < splitY && u_fade_top > splitY) {
+                float splitNoise = getBoltPos(splitY, mainSeed);
+                float splitX = mainBaseX + splitNoise * (1.0 - splitY) * 0.5;
+
+                // 侧边分支 A
+                intensity += drawSegment(uv, splitY, -1.2, splitX, mainSeed + 12.3, 0.003, u_bolt_growth, u_fade_top) * 0.6;
+                // 侧边分支 B
+                intensity += drawSegment(uv, splitY, -1.2, splitX, mainSeed + 44.1, 0.002, u_bolt_growth, u_fade_top) * 0.4;
+            }
+
+            // --- 最终着色 ---
+            // 基础蓝紫色
+            vec3 boltColor = vec3(0.7, 0.8, 1.0) * intensity;
+            // 核心白色：当强度极高时（接近中心线），平滑过渡到纯白
+            boltColor += vec3(1.0) * smoothstep(3.0, 15.0, intensity);
+            
+            // 应用整体亮度衰减 (包含 JS 中的随机闪烁)
+            gl_FragColor = vec4(boltColor * u_fade_intensity, 1.0);
+        }
+    </script>
+
+    <script>
+        // --- WebGL 初始化 ---
+        const canvas = document.getElementById('glCanvas');
+        // getContext('webgl'): 获取 WebGL 渲染上下文
+        const gl = canvas.getContext('webgl');
+
+        if (!gl) { alert('WebGL not supported'); }
+
+        // 调整视口 API: gl.viewport(x, y, width, height)
+        // 告诉 WebGL 映射裁剪空间坐标到像素坐标的范围
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 编译着色器辅助函数
+        function createShader(gl, type, src) {
+            const s = gl.createShader(type); // 创建对象
+            gl.shaderSource(s, src);         // 载入源码
+            gl.compileShader(s);            // 硬件编译
+            return s;
+        }
+
+        // 创建着色器程序 (Program)
+        const prog = gl.createProgram();
+        gl.attachShader(prog, createShader(gl, gl.VERTEX_SHADER, document.getElementById('vertexShader').text));
+        gl.attachShader(prog, createShader(gl, gl.FRAGMENT_SHADER, document.getElementById('fragmentShader').text));
+        gl.linkProgram(prog); // 链接顶点与片元阶段
+
+        // 获取变量索引 (Location API)
+        // WebGL 通过这些索引来向 GPU 寄存器发送数据
+        const locs = {
+            pos: gl.getAttribLocation(prog, 'position'),
+            res: gl.getUniformLocation(prog, 'u_resolution'),
+            time: gl.getUniformLocation(prog, 'u_time'),
+            bolt_growth: gl.getUniformLocation(prog, 'u_bolt_growth'),
+            fade_top: gl.getUniformLocation(prog, 'u_fade_top'),
+            fade_intensity: gl.getUniformLocation(prog, 'u_fade_intensity'),
+            seed: gl.getUniformLocation(prog, 'u_seed')
+        };
+
+        // 创建几何缓冲区 (Buffer API)
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        // 数据: 一个覆盖全屏的两个三角形 (Triangle Strip 模式)
+        const positions = new Float32Array([-1,1, 1,1, -1,-1, 1,-1]);
+        // gl.bufferData: 将内存中的数据拷贝到显存
+        gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+
+        // --- 动画逻辑状态机 ---
+        const STATE_IDLE = 0;   // 等待
+        const STATE_STRIKE = 1; // 出现阶段：从上往下长
+        const STATE_HOLD = 2;   // 维持阶段：全长闪烁
+        const STATE_FADE = 3;   // 消失阶段：从上往下灭
+
+        let state = STATE_IDLE;
+        let stateTimer = 0;
+        let nextStrikeDelay = 1.0;
+
+        let growthY = 1.0;      
+        let fadeTopY = 1.1;     
+        let fadeIntensity = 0.0;
+        let currentSeed = 0.0;
+        let lastTime = 0;
+
+        // 每一帧的渲染循环
+        function loop(timestamp) {
+            const dt = (timestamp - lastTime) * 0.001; // 计算两帧之间的时间差
+            lastTime = timestamp;
+
+            // 状态机核心更新逻辑
+            switch (state) {
+                case STATE_IDLE:
+                    fadeIntensity = 0.0; growthY = 1.0; fadeTopY = 1.1;
+                    stateTimer += dt;
+                    if (stateTimer > nextStrikeDelay) {
+                        state = STATE_STRIKE; stateTimer = 0;
+                        currentSeed = Math.random() * 1000.0; // 生成新闪电的基因
+                    }
+                    break;
+
+                case STATE_STRIKE:
+                    stateTimer += dt;
+                    // 生长裁剪线在 0.1s 内从 1.0 降至 -1.0 (屏幕顶部到底部)
+                    growthY = 1.0 - (stateTimer / 0.1) * 2.2; 
+                    fadeIntensity = 1.0;
+                    if (stateTimer > 0.1) { state = STATE_HOLD; stateTimer = 0; }
+                    break;
+
+                case STATE_HOLD:
+                    stateTimer += dt;
+                    // 维持 0.15s 的高亮，并伴随随机频闪 (Flicker)
+                    fadeIntensity = 0.7 + Math.random() * 0.5;
+                    if (stateTimer > 0.15) { state = STATE_FADE; stateTimer = 0; }
+                    break;
+
+                case STATE_FADE:
+                    stateTimer += dt;
+                    let p = stateTimer / 3.0; // 3.0s 消失进度
+                    // 消失裁剪线从 1.1 降至 -1.5，实现“上面先消失”
+                    fadeTopY = 1.1 - p * 2.6;
+                    // 整体亮度随进度衰减
+                    fadeIntensity = (1.0 - p) * (0.8 + Math.random() * 0.2);
+                    if (stateTimer > 3.0) {
+                        state = STATE_IDLE; stateTimer = 0;
+                        nextStrikeDelay = 1.0 + Math.random() * 4.0; // 随机等待下一次
+                    }
+                    break;
+            }
+
+            // --- 提交数据到 GPU ---
+            gl.useProgram(prog); // 使用该着色器程序
+
+            // 设置顶点数据读取规则
+            gl.enableVertexAttribArray(locs.pos); // 启用位置属性
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);  // 绑定缓冲区
+            // gl.vertexAttribPointer: 告诉 GPU 如何解析 Buffer
+            // (索引, 维度2(xy), 类型float, 归一化false, 步长0, 偏移0)
+            gl.vertexAttribPointer(locs.pos, 2, gl.FLOAT, false, 0, 0);
+
+            // 批量更新 Uniform 变量 (每帧数据传输)
+            gl.uniform2f(locs.res, canvas.width, canvas.height); // 分辨率
+            gl.uniform1f(locs.time, timestamp * 0.001);          // 时间
+            gl.uniform1f(locs.bolt_growth, growthY);             // 生长进度
+            gl.uniform1f(locs.fade_top, fadeTopY);               // 消失线位置
+            gl.uniform1f(locs.fade_intensity, fadeIntensity);    // 亮度
+            gl.uniform1f(locs.seed, currentSeed);                // 种子
+
+            // 最终绘制 API
+            // 参数: (模式TRIANGLE_STRIP, 起始顶点0, 顶点数量4)
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+            requestAnimationFrame(loop); // 请求下一帧
+        }
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
